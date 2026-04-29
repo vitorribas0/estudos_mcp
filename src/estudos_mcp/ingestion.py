@@ -37,6 +37,36 @@ def list_sqlite_entities(file_path: str) -> list[str]:
     return tables["name"].tolist()
 
 
+def list_source_entities(file_path: str) -> dict[str, object]:
+    source_type = detect_file_format(Path(file_path).name)
+
+    if source_type == "csv":
+        file_name = Path(file_path).name
+        return {
+            "source_type": source_type,
+            "available_entities": [file_name],
+            "requires_user_selection": False,
+            "selection_label": None,
+        }
+
+    if source_type == "excel":
+        sheet_names = list_excel_entities(file_path)
+        return {
+            "source_type": source_type,
+            "available_entities": sheet_names,
+            "requires_user_selection": len(sheet_names) > 1,
+            "selection_label": "Selecione a aba que deve ser analisada." if len(sheet_names) > 1 else None,
+        }
+
+    table_names = list_sqlite_entities(file_path)
+    return {
+        "source_type": source_type,
+        "available_entities": table_names,
+        "requires_user_selection": len(table_names) > 1,
+        "selection_label": "Selecione a tabela que deve ser analisada." if len(table_names) > 1 else None,
+    }
+
+
 def read_tabular_source(file_path: str, source_type: str, entity_name: str | None = None) -> tuple[str, pd.DataFrame]:
     if source_type == "csv":
         return Path(file_path).name, pd.read_csv(file_path)

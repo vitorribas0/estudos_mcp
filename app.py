@@ -9,8 +9,8 @@ import requests
 import streamlit as st
 
 from src.estudos_mcp.agent import ask_analysis_agent
-from src.estudos_mcp.ingestion import build_data_source_profile
-from src.estudos_mcp.models import ChatMessage
+from src.estudos_mcp.mcp_client import call_mcp_tool
+from src.estudos_mcp.models import ChatMessage, DataSourceProfile
 
 
 st.set_page_config(page_title="Estudos MCP", layout="wide")
@@ -111,7 +111,9 @@ uploaded_source_file = st.file_uploader(
 
 if uploaded_source_file is not None:
     temp_path = persist_uploaded_file(uploaded_source_file)
-    initial_profile = build_data_source_profile(temp_path)
+    initial_profile = DataSourceProfile.model_validate(
+        call_mcp_tool("inspect_data_source", {"file_path": temp_path})
+    )
 
     if initial_profile.requires_user_selection:
         entity_name = st.selectbox(
@@ -121,7 +123,12 @@ if uploaded_source_file is not None:
             placeholder="Selecione uma opcao",
         )
         if entity_name:
-            selected_profile = build_data_source_profile(temp_path, entity_name=entity_name)
+            selected_profile = DataSourceProfile.model_validate(
+                call_mcp_tool(
+                    "inspect_data_source",
+                    {"file_path": temp_path, "entity_name": entity_name},
+                )
+            )
             render_profile(selected_profile)
             render_chat(selected_profile)
     else:

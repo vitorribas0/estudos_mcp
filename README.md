@@ -251,6 +251,7 @@ Neste momento, o repositório está sendo usado como base de estudo e definiçã
 Ja existe uma primeira base executavel para a etapa de leitura e entendimento dos dados:
 
 - upload de arquivos CSV, Excel e SQLite
+- servidor FastMCP para expor tools via stdio
 - deteccao automatica do formato
 - listagem de abas do Excel
 - listagem de tabelas do SQLite
@@ -267,9 +268,11 @@ Essa etapa entrega o contexto minimo para o agente decidir o ELT com mais segura
 ## Estrutura inicial implementada
 
 - app Streamlit em app.py
+- servidor MCP em mcp_server.py
 - prompts em markdown na pasta prompts
 - contratos de dados em src/estudos_mcp/models.py
 - leitura de fontes em src/estudos_mcp/ingestion.py
+- client MCP local em src/estudos_mcp/mcp_client.py
 - profiling e preview em src/estudos_mcp/profiling.py
 - integracao do agente Groq em src/estudos_mcp/agent.py
 
@@ -280,6 +283,22 @@ Essa etapa entrega o contexto minimo para o agente decidir o ELT com mais segura
 3. Crie um arquivo .env local com base em .env.example.
 4. Defina GROQ_API_KEY no .env.
 5. Rode a aplicacao com o comando streamlit run app.py.
+
+## MCP atual
+
+O projeto agora usa FastMCP para expor a camada de leitura e profiling da base.
+
+Tools MCP existentes:
+
+- detect_source_format
+- get_source_entities
+- inspect_data_source
+
+Resource MCP existente:
+
+- config://capabilities
+
+O Streamlit usa essas tools via stdio por meio do client local, em vez de chamar a camada de ingestao diretamente.
 
 ## Agente e prompts
 
