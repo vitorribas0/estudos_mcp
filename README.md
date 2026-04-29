@@ -234,3 +234,77 @@ Ao longo da evolução do projeto, a implementação pode ser organizada em mód
 ## Status do repositório
 
 Neste momento, o repositório está sendo usado como base de estudo e definição arquitetural. A próxima etapa é transformar essa visão em uma estrutura implementável de agentes, prompts, tools e contratos de dados.
+
+## Decisoes ja definidas para o MVP
+
+- a entrada inicial sera por upload de arquivo feito pelo usuario
+- os formatos suportados na primeira fase sao CSV, Excel e SQLite
+- quando o Excel tiver mais de uma aba, o sistema deve perguntar ao usuario qual aba analisar
+- quando o SQLite tiver mais de uma tabela, o sistema deve perguntar ao usuario qual tabela analisar
+- a primeira interface sera uma aplicacao simples em Streamlit
+- os resultados da analise precisarao ser persistidos para conversa posterior
+- o agente deve perguntar ao usuario quando houver ambiguidade relevante
+- a decisao sobre quais colunas sao mais importantes deve ficar com o agente
+
+## Estado atual do MVP
+
+Ja existe uma primeira base executavel para a etapa de leitura e entendimento dos dados:
+
+- upload de arquivos CSV, Excel e SQLite
+- deteccao automatica do formato
+- listagem de abas do Excel
+- listagem de tabelas do SQLite
+- selecao interativa quando houver mais de uma opcao
+- geracao de preview da tabela
+- geracao de schema padronizado
+- profiling basico por coluna
+- inferencia inicial de papel semantico por coluna
+- interacao inicial com agente via chat
+- prompts do agente versionados em arquivos .md
+
+Essa etapa entrega o contexto minimo para o agente decidir o ELT com mais seguranca.
+
+## Estrutura inicial implementada
+
+- app Streamlit em app.py
+- prompts em markdown na pasta prompts
+- contratos de dados em src/estudos_mcp/models.py
+- leitura de fontes em src/estudos_mcp/ingestion.py
+- profiling e preview em src/estudos_mcp/profiling.py
+- integracao do agente Groq em src/estudos_mcp/agent.py
+
+## Como executar
+
+1. Ative a virtualenv do projeto.
+2. Instale as dependencias com o arquivo requirements.txt.
+3. Crie um arquivo .env local com base em .env.example.
+4. Defina GROQ_API_KEY no .env.
+5. Rode a aplicacao com o comando streamlit run app.py.
+
+## Agente e prompts
+
+O chat do agente usa o perfil estruturado da base carregada como contexto e envia esse contexto para um modelo da Groq.
+
+Prompts atuais:
+
+- prompts/analysis_agent_system.md
+- prompts/analysis_agent_output_contract.md
+
+Esses arquivos podem ser evoluidos sem alterar a logica principal da app.
+
+## Proximo passo recomendado
+
+Com a leitura da base pronta, o proximo passo natural e implementar o plano analitico que o agente vai produzir a partir de:
+
+- pergunta do usuario
+- schema inferido
+- preview da tabela
+- sinais semanticos das colunas
+
+Esse plano deve decidir:
+
+- qual entidade sera analisada
+- quais colunas entram na analise
+- quais agregacoes precisam ser feitas
+- quais features devem ser criadas
+- qual estrategia inicial de deteccao de anomalia sera aplicada
