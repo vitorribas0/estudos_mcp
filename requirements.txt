@@ -6,3 +6,4 @@ xlrd>=2.0.1
 requests>=2.32.0
 python-dotenv>=1.0.1
 fastmcp>=2.2.0
+langgraph>=0.2.0

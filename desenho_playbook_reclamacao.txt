@@ -1,0 +1,419 @@
+╔══════════════════════════════════════════════════════════════════════════════╗
+║  USUÁRIO: "traga reclamações de jan/2025 sobre produto X que descumprem      ║
+║            a normativa Y"                                                    ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+                               │
+                               ▼
+╔══════════════════════════════════════════════════════════════════════════════╗
+║  NÓ 1 — Agente Orquestrador  (LangGraph router)                              ║
+║                                                                              ║
+║  Lê o pedido e decompõe em etapas:                                           ║
+║  1. Buscar dados no Athena                                                   ║
+║  2. Normalizar e enriquecer texto                                            ║
+║  3. Filtrar reclamações relevantes                                           ║
+║  4. Avaliar aderência à normativa com LLM                                    ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+                               │
+              ┌────────────────┘
+              ▼
+╔═════════════════════════════════════════╗
+║  NÓ 2 — Agente de Dados                 ║
+║                                         ║
+║  Monta a query SQL com base no pedido:  ║
+║  SELECT id, texto_reclamacao,           ║
+║         produto, data                   ║
+║  FROM reclamacoes                       ║
+║  WHERE data BETWEEN '2025-01-01'        ║
+║    AND '2025-01-31'                     ║
+║                                         ║
+║  Chama MCP Server: Athena               ║
+╚═════════════════════════════════════════╝
+               │
+               ▼
+╔═════════════════════════════════════════╗
+║  MCP Server — Athena                    ║
+╠═════════════════════════════════════════╣
+║  tool: run_athena_query(sql)            ║
+║    → boto3 / pyathena                   ║
+║    → executa query, aguarda resultado   ║
+║    → retorna DataFrame serializado      ║
+║                                         ║
+║  tool: list_athena_tables()             ║
+║  tool: get_table_schema(table_name)     ║
+╚═════════════════════════════════════════╝
+               │
+               │  retorna ~50k reclamações
+               ▼
+╔═════════════════════════════════════════╗
+║  NÓ 3 — Agente de NLP / ETL             ║
+║                                         ║
+║  Sabe que precisa preparar o texto      ║
+║  antes de filtrar. Chama em sequência:  ║
+║                                         ║
+║  [1] normalize_text()                   ║
+║       lowercase, remove pontuação,      ║
+║       strip acentos                     ║
+║                                         ║
+║  [2] lemmatize_column()                 ║
+║       spaCy pt_core_news_sm             ║
+║       "reclamações" → "reclamação"      ║
+║       "descumpriram" → "descumprir"     ║
+║                                         ║
+║  [3] count_product_mentions()           ║
+║       para cada produto da lista        ║
+║       cria coluna: menciona_produtoX=T/F║
+║       e qtd_mencoes_produtoX=int        ║
+║                                         ║
+║  [4] filter_relevant_rows()             ║
+║       mantém só linhas onde             ║
+║       menciona_produtoX = True          ║
+║       → volume reduz: 50k → 800 linhas  ║
+║                                         ║
+║  Chama MCP Server: NLP                  ║
+╚═════════════════════════════════════════╝
+               │
+               ▼
+╔═════════════════════════════════════════╗
+║  MCP Server — NLP & ETL                 ║
+╠═════════════════════════════════════════╣
+║  tool: normalize_text(df, column)       ║
+║  tool: lemmatize_column(df, column)     ║
+║  tool: count_product_mentions(          ║
+║            df, column, products[])      ║
+║  tool: filter_relevant_rows(            ║
+║            df, column, keywords[])      ║
+╚═════════════════════════════════════════╝
+               │
+               │  retorna 800 reclamações limpas
+               ▼
+╔═════════════════════════════════════════╗
+║  NÓ 4 — Agente de Conformidade          ║
+║                                         ║
+║  Recebe:                                ║
+║  • 800 reclamações (texto limpo)        ║
+║  • Texto da normativa Y                 ║
+║                                         ║
+║  Estratégia: LLM em lote (batch)        ║
+║  Para cada reclamação envia ao LLM:     ║
+║                                         ║
+║  system: "Você é auditor de conformidade║
+║  Normativa Y: {texto_normativa}"        ║
+║                                         ║
+║  user: "Reclamação: {texto}             ║
+║  Esta reclamação indica descumprimento  ║
+║  da normativa? Responda:                ║
+║  aderente / nao_aderente / inconclusivo ║
+║  + justificativa em 1 frase"            ║
+║                                         ║
+║  Cria coluna: status_normativa          ║
+║  Cria coluna: justificativa_llm         ║
+║                                         ║
+║  Chama MCP Server: LLM Batch            ║
+╚═════════════════════════════════════════╝
+               │
+               ▼
+╔═════════════════════════════════════════╗
+║  MCP Server — LLM Batch                 ║
+╠═════════════════════════════════════════╣
+║  tool: evaluate_compliance_batch(       ║
+║            rows[], normativa_text)      ║
+║    → chama Groq/OpenAI em paralelo      ║
+║    → respeita rate limit (semaphore)    ║
+║    → retorna df com colunas novas       ║
+║                                         ║
+║  tool: load_normativa(source)           ║
+║    → lê PDF/txt da normativa            ║
+║    → chunking + retorna texto limpo     ║
+╚═════════════════════════════════════════╝
+               │
+               │  800 linhas com status_normativa
+               ▼
+╔═════════════════════════════════════════╗
+║  NÓ 5 — Agente de Relatório             ║
+║                                         ║
+║  Agrega os resultados:                  ║
+║  • Total não aderentes: 312 (39%)       ║
+║  • Produto mais citado: X (67%)         ║
+║  • Cláusula mais violada: art. 4º §2    ║
+║                                         ║
+║  Escreve sumário executivo em PT-BR     ║
+║  com recomendações                      ║
+╚═════════════════════════════════════════╝
+               │
+               ▼
+╔══════════════════════════════════════════════════════════════════════════════╗
+║  STREAMLIT — exibe para o usuário:                                           ║
+║  • Tabela filtrada com coluna status_normativa + justificativa               ║
+║  • Métricas: total analisado, % não aderente, produtos mais citados         ║
+║  • Sumário executivo do agente de relatório                                  ║
+║  • Botão: exportar para Excel                                                ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ESTADO LANGGRAPH que flui entre os nós
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  class State(TypedDict):
+      user_request:      str        # pedido original
+      sql_query:         str        # gerada pelo agente de dados
+      raw_df:            bytes      # parquet serializado — 50k linhas
+      clean_df:          bytes      # após NLP ETL — 800 linhas
+      normativa_text:    str        # texto extraído da normativa Y
+      compliance_df:     bytes      # com status_normativa e justificativa
+      report:            str        # sumário final
+      next_node:         str        # decisão do router
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  POR QUE NÃO MANDAR AS 50K LINHAS DIRETO PARA O LLM?
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  50.000 reclamações × ~200 tokens cada = 10 milhões de tokens
+  → não cabe no contexto de nenhum LLM
+  → custaria ~$30 por consulta no GPT-4o
+
+  Por isso o NLP ETL reduz para 800 antes do LLM.
+  O LLM só entra quando o volume já é gerenciável.
+
+╔══════════════════════════════════════════════════════════════════════════════════════╗
+║  USUÁRIO (Streamlit)                                                                  ║
+║  "quero avaliar reclamações de jan/2025 sobre produto X que descumprem a RN 566"     ║
+╚══════════════════════════════════════════════════════════════════════════════════════╝
+                                         │
+                                         ▼
+╔══════════════════════════════════════════════════════════════════════════════════════╗
+║  LANGGRAPH — StateGraph                                                               ║
+║                                                                                       ║
+║  Estado compartilhado:                                                                ║
+║  {                                                                                    ║
+║    user_request, sql_query, raw_df, clean_df,                                        ║
+║    normativa_text, compliance_system_prompt,                                         ║
+║    user_volume_choice, compliance_df, report,                                        ║
+║    next_node, messages[]                                                              ║
+║  }                                                                                    ║
+╚══════════════════════════════════════════════════════════════════════════════════════╝
+                                         │
+                                         ▼
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│  NÓ 1 — Agente Orquestrador  (llama-70b)                                           │
+│                                                                                    │
+│  Lê o pedido e o estado atual. Decide o próximo nó via conditional_edges Python:   │
+│                                                                                    │
+│  def router(state):                                                                │
+│      if not state["raw_df"]:           return "data_agent"                        │
+│      if not state["clean_df"]:         return "nlp_agent"                         │
+│      if not state["normativa_text"]:   return "ask_normativa"    ← pergunta!      │
+│      if not state["compliance_prompt"]:return "prompt_builder"                    │
+│      if not state["compliance_df"]:    return "volume_check"                      │
+│      if not state["report"]:           return "report_agent"                      │
+│      return END                                                                    │
+└──────────────────────────────┬─────────────────────────────────────────────────────┘
+                               │
+              ┌────────────────┘  raw_df vazio → data_agent
+              ▼
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│  NÓ 2 — Agente de Dados                                                            │
+│                                                                                    │
+│  Interpreta o pedido temporal e monta a SQL:                                       │
+│  SELECT id, texto_reclamacao, produto, canal, data                                 │
+│  FROM reclamacoes                                                                  │
+│  WHERE data BETWEEN '2025-01-01' AND '2025-01-31'                                 │
+│                                                                                    │
+│  Possível pergunta ao usuário (interrupt):                                         │
+│  ┌─────────────────────────────────────────────────────────────────┐              │
+│  │ "Encontrei 3 tabelas que podem conter reclamações:              │              │
+│  │  [1] reclamacoes_bcb   [2] sac_registros   [3] ouvidoria_log   │              │
+│  │  Qual devo consultar?"                                          │              │
+│  └─────────────────────────────────────────────────────────────────┘              │
+│                                                                                    │
+│  Chama ──► MCP Server Athena                                                       │
+│            tool: run_athena_query(sql)      → retorna ~50k linhas                 │
+│            tool: list_athena_tables()                                              │
+│            tool: get_table_schema(table)                                           │
+└──────────────────────────────┬─────────────────────────────────────────────────────┘
+                               │  raw_df = 50k linhas no estado
+                               │  router → nlp_agent
+                               ▼
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│  NÓ 3 — Agente NLP / ETL                                                           │
+│                                                                                    │
+│  Executa em sequência via MCP Server NLP:                                          │
+│  [1] normalize_text()      lowercase, remove pontuação, strip acentos             │
+│  [2] lemmatize_column()    spaCy pt_core_news — "negaram" → "negar"               │
+│  [3] count_product_mentions()  cria coluna menciona_produtoX = True/False         │
+│  [4] filter_relevant_rows()    mantém só menciona_produtoX = True                 │
+│                                                                                    │
+│  Chama ──► MCP Server NLP                                                          │
+│            tool: normalize_text(df, col)                                           │
+│            tool: lemmatize_column(df, col)                                         │
+│            tool: count_product_mentions(df, col, products[])                       │
+│            tool: filter_relevant_rows(df, col, keywords[])                         │
+└──────────────────────────────┬─────────────────────────────────────────────────────┘
+                               │  clean_df = N linhas no estado
+                               │  router → volume_check
+                               ▼
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│  NÓ 3.5 — Volume Check  (função Python, sem LLM)                                   │
+│                                                                                    │
+│  n = len(state["clean_df"])                                                        │
+│  if n <= 1000:    → segue para ask_normativa   (volume ok)                        │
+│  if n <= 10000:   → interrupt: pergunta ao usuário                                │
+│  if n > 10000:    → interrupt: avisa volume crítico                               │
+└──────────────────────────────┬─────────────────────────────────────────────────────┘
+                               │
+               ┌───────────────┴──────────────────────────┐
+               │ ≤ 1000                                    │ > 1000
+               │                                           ▼
+               │                    ╔══════════════════════════════════════════╗
+               │                    ║  INTERRUPT — Human-in-the-Loop           ║
+               │                    ║                                          ║
+               │                    ║  "Após filtro por produto X encontrei    ║
+               │                    ║   8.432 reclamações. Para avaliação      ║
+               │                    ║   via LLM o ideal é até 1.000 linhas.   ║
+               │                    ║   Como deseja prosseguir?                ║
+               │                    ║                                          ║
+               │                    ║   [1] Amostra aleatória de 1.000        ║
+               │                    ║   [2] Amostra estratificada por mês     ║
+               │                    ║   [3] Clusterizar → avaliar centróides  ║
+               │                    ║   [4] Processar tudo (lento/caro)       ║
+               │                    ║   [5] Refinar filtro (novo critério)"   ║
+               │                    ║                                          ║
+               │                    ║  Grafo fica PAUSADO no checkpoint.      ║
+               │                    ║  Streamlit exibe botões.                ║
+               │                    ║  Usuário clica → graph.invoke(resume=X) ║
+               │                    ╚══════════════════════════════════════════╝
+               │                               │
+               │         ┌─────────────────────┼─────────────────────────┐
+               │         ▼                     ▼                         ▼
+               │  [amostra aleatória]  [amostra estratificada]   [clusterizar]
+               │   random_sample()      stratified_sample()       kmeans/hdbscan
+               │         │                     │                    centróides
+               │         └─────────────────────┴─────────────────────────┘
+               │                               │ clean_df reduzido
+               └───────────────────────────────┘
+                                   │
+                                   │  router → ask_normativa
+                                   ▼
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│  NÓ 4 — ask_normativa  (interrupt se normativa_text vazio)                         │
+│                                                                                    │
+│  INTERRUPT — pergunta ao usuário:                                                  │
+│  ┌─────────────────────────────────────────────────────────────────┐              │
+│  │ "Para avaliar aderência preciso do texto da normativa.          │              │
+│  │  Como deseja fornecê-la?                                        │              │
+│  │  [1] Faça upload do PDF aqui                                    │              │
+│  │  [2] Digite o número da normativa (ex: RN 566)                  │              │
+│  │  [3] Cole o texto diretamente"                                  │              │
+│  └─────────────────────────────────────────────────────────────────┘              │
+│                                                                                    │
+│  Chama ──► MCP Server Documentos                                                   │
+│            tool: extract_pdf_text(file_path)   → chunking + limpeza               │
+│            tool: fetch_normativa_by_code(code) → busca em base regulatória        │
+└──────────────────────────────┬─────────────────────────────────────────────────────┘
+                               │  normativa_text = texto da RN 566 no estado
+                               │  router → prompt_builder
+                               ▼
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│  NÓ 5 — Agente Construtor de Prompt  (llama-70b, roda 1 vez)                       │
+│                                                                                    │
+│  Recebe: pedido_usuario + normativa_text + schema da base                          │
+│  Usa: prompts/prompt_builder_system.md                                             │
+│                                                                                    │
+│  Gera o system_prompt de avaliação com:                                            │
+│  • Papel do avaliador (auditor especialista)                                       │
+│  • Trechos relevantes da normativa (só o artigo pedido)                           │
+│  • Critérios objetivos e verificáveis                                              │
+│  • Formato JSON obrigatório de saída                                               │
+│  • Tom conservador (dúvida = inconclusivo)                                         │
+│                                                                                    │
+│  Salva: state["compliance_system_prompt"]                                          │
+│                                                                                    │
+│  Possível pergunta (interrupt):                                                    │
+│  ┌─────────────────────────────────────────────────────────────────┐              │
+│  │ "Montei os seguintes critérios de avaliação:                    │              │
+│  │  [1] Negativa sem justificativa técnica documentada             │              │
+│  │  [2] Prazo de resposta não respeitado                           │              │
+│  │  [3] Procedimento com cobertura obrigatória na RN 566           │              │
+│  │  Deseja ajustar algum critério antes de iniciar?"              │              │
+│  └─────────────────────────────────────────────────────────────────┘              │
+└──────────────────────────────┬─────────────────────────────────────────────────────┘
+                               │  compliance_system_prompt no estado
+                               │  router → compliance_agent
+                               ▼
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│  NÓ 6 — Agente de Conformidade  (llama-8b, roda N vezes em batch)                  │
+│                                                                                    │
+│  Para cada reclamação usa o prompt construído no nó anterior:                      │
+│  messages = [                                                                      │
+│    {"role": "system",  "content": state["compliance_system_prompt"]},             │
+│    {"role": "user",    "content": f"Reclamação: {row['texto']}"},                 │
+│  ]                                                                                 │
+│                                                                                    │
+│  Retorna JSON por linha:                                                           │
+│  {                                                                                 │
+│    "status":             "nao_aderente | aderente | inconclusivo",                │
+│    "criterios_violados": ["negativa sem laudo", "prazo excedido"],                │
+│    "trecho_evidencia":   "empresa negou sem apresentar CID",                      │
+│    "confianca":          0.87                                                      │
+│  }                                                                                 │
+│                                                                                    │
+│  Chama ──► MCP Server LLM Batch                                                    │
+│            tool: evaluate_compliance_batch(rows[], system_prompt)                  │
+│            → paralelo com semaphore (respeita rate limit)                          │
+└──────────────────────────────┬─────────────────────────────────────────────────────┘
+                               │  compliance_df = N linhas com colunas novas
+                               │  router → report_agent
+                               ▼
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│  NÓ 7 — Agente de Relatório  (llama-70b, roda 1 vez)                               │
+│                                                                                    │
+│  Agrega resultados e escreve sumário executivo:                                    │
+│  • Total analisado / % não aderente / % inconclusivo                              │
+│  • Critérios mais violados (ranking)                                               │
+│  • Produtos mais citados nas não aderentes                                         │
+│  • Trechos de evidência mais recorrentes                                           │
+│  • Recomendação de próxima ação                                                    │
+└──────────────────────────────┬─────────────────────────────────────────────────────┘
+                               │
+                               ▼
+╔══════════════════════════════════════════════════════════════════════════════════════╗
+║  END → Streamlit exibe:                                                               ║
+║  • Tabela com status_normativa + criterios_violados + trecho_evidencia + confianca   ║
+║  • Métricas: total, % não aderente, critérios mais violados                          ║
+║  • Sumário executivo do agente de relatório                                          ║
+║  • Botão: exportar Excel / JSON                                                       ║
+╚══════════════════════════════════════════════════════════════════════════════════════╝
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  MAPA DE INTERRUPÇÕES — quando o grafo pausa e pergunta ao usuário
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  NÓ 2  → "qual tabela do Athena consultar?"          (se ambíguo)
+  NÓ 3.5→ "volume alto após filtro, como prosseguir?" (se > 1000 linhas)
+  NÓ 4  → "como fornecer a normativa?"                (sempre, se não enviada)
+  NÓ 5  → "critérios ok ou deseja ajustar?"           (opcional, para precisão)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  MAPA DE MCPs
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  MCP Athena       → run_athena_query, list_tables, get_schema
+  MCP NLP          → normalize_text, lemmatize, count_mentions, filter_rows
+  MCP Documentos   → extract_pdf_text, fetch_normativa_by_code
+  MCP LLM Batch    → evaluate_compliance_batch (paralelo, rate-limit controlado)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  QUAL MODELO USAR EM CADA NÓ
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Orquestrador     llama-70b   raciocina sobre o estado, decide rota
+  Agente Dados     llama-70b   escreve SQL correto
+  Agente NLP       sem LLM     funções Python/spaCy direto
+  Volume Check     sem LLM     if/else Python
+  Prompt Builder   llama-70b   raciocina sobre normativa + pedido (1x)
+  Conformidade     llama-8b    classificação simples, prompt fixo (Nx, barato)
+  Relatório        llama-70b   síntese executiva (1x)

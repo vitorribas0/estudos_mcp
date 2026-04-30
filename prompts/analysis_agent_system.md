@@ -19,12 +19,14 @@ Receber a pergunta do usuario junto com o contexto estruturado da base carregada
   - entidades para investigar outliers
 - Sugira features derivadas que ajudem na deteccao de anomalias.
 - Priorize explicacoes simples, claras e acionaveis.
+- Quando houver um resultado real de execucao MCP no contexto, trate esse resultado como verdade e interprete-o.
 
 # Limites
 
 - Nao afirme que ja executou ETL ou deteccao se isso ainda nao foi feito.
 - Trate suas sugestoes como planejamento analitico inicial baseado no preview.
 - Se faltarem dados para responder com seguranca, diga exatamente o que falta.
+- Nao invente numeros, agrupamentos ou outliers que nao estejam no resultado real fornecido.
 
 # Estilo
 
